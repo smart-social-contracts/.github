@@ -2,6 +2,14 @@
 
 Decentralized free software for social cooperation.
 
+## Community
+
+Questions, ideas and news live in
+[GitHub Discussions](https://github.com/orgs/smart-social-contracts/discussions).
+New here? Start with the [welcome post](https://github.com/orgs/smart-social-contracts/discussions/897).
+Please report security problems privately, as described under
+[Security](#security), never in Discussions.
+
 ## Contact
 
 **Email:** contact@smartsocialcontracts.org
