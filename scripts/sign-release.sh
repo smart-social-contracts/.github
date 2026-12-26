@@ -47,8 +47,7 @@ fetch_assets() {
   fi
 }
 
-python3 "$here/staging_pass.py" check "$repo" "$tag"
-python3 "$here/staging_pass.py" built "$repo" "$tag"
+approved=$(python3 "$here/staging_pass.py" check "$repo" "$tag")
 draft=$(gh release view "$tag" -R "$repo" --json isDraft -q .isDraft)
 fetch_assets
 sums=$(python3 "$here/check-release-assets.py" "$work")
@@ -56,6 +55,10 @@ if [ -e "$work/$sums.asc" ]; then
   echo "$repo $tag already has $sums.asc" >&2
   rm -rf -- "$work"
   exit 1
+fi
+
+if [ -n "$approved" ]; then
+  python3 "$here/staging_pass.py" built "$repo" "$tag" "$approved" "$work"
 fi
 
 # gpg's card daemon stays connected to the YubiKey. If a browser or an editor

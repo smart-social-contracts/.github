@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
 """Tie a final release to a staging run that the holder of the release key watched.
 
-    staging_pass.py check OWNER/REPO TAG   refuse a final version no signed staging run passed
-    staging_pass.py built OWNER/REPO TAG   refuse a final whose files another commit's build made
-    staging_pass.py words RESULT           the code words to show in a run's video, as JSON
-    staging_pass.py sign RUN_DIR VIDEO     sign the statement for RUN_DIR/result.json (YubiKey)
+    staging_pass.py check OWNER/REPO TAG
+        refuse a final version no signed staging run passed; prints its commit
+    staging_pass.py built OWNER/REPO TAG COMMIT DIR
+        refuse the files in DIR unless a build of COMMIT uploaded them
+    staging_pass.py words RESULT
+        the code words to show in a run's video, as JSON
+    staging_pass.py sign RUN_DIR VIDEO
+        sign the statement for RUN_DIR/result.json (YubiKey)
 
-A run is a folder of the records repository with result.json, statement.txt and
-statement.txt.asc. result.json holds:
+A run is a folder <YYYY-MM-DD>-<environment>-<N> of the records repository, with
+result.json, statement.txt and statement.txt.asc. result.json holds:
 
     {"run": "2026-12-23-staging-4", "video": "https://...", "video_sha256": "...",
      "open": ["what is still wrong", ...],
@@ -24,8 +28,9 @@ for them.
 Candidates (-rcN, rcN, -rc.N) and LIBRARIES need no staging run. A final version
 needs one whose candidate has the same code: only that candidate's version may
 become the final one, and the release notes may change. The newest run that
-tested the candidate decides. realms-extensions tags candidates off its main
-branch, so its finals cannot pass.
+tested that code decides: if it failed or is not signed, no older run counts, so
+a retest repeats every check. Finals of realms-extensions and ic-python-token
+cannot pass, because of how those repositories tag their candidates.
 """
 
 import hashlib
@@ -46,8 +51,10 @@ CHECKS = ("files", "data", "upgrade", "use")
 REQUIRED = ("files", "upgrade")
 RESULT_KEYS = {"run", "video", "video_sha256", "open", "versions"}
 VERSION_KEYS = {"repo", "tag", "commit", "checks"}
+BUILDER = "github-actions[bot]"
 BAD_SIGNATURE = {"BADSIG", "ERRSIG", "EXPSIG", "EXPKEYSIG", "REVKEYSIG", "KEYREVOKED"}
 CANDIDATE = re.compile(r"(.*\d)-?rc\.?(\d+)")
+RUN = re.compile(r"(\d{4}-\d\d-\d\d)-[a-z][a-z-]*-(\d+)")
 NOTES = re.compile(r"(\.github/release-notes/.*|CHANGELOG)\.md")
 WORDS = """
 acorn actor album amber angel ankle apple apron arrow atlas award bacon badge baker banjo basil basin beach
@@ -105,6 +112,8 @@ def load(raw):
             for value in checks.values():
                 if not re.fullmatch(r"pass|(fail|not run): \S.*", value):
                     raise ValueError(f"{value!r} is not 'pass', 'fail: why' or 'not run: why'")
+        if not RUN.fullmatch(data["run"]):
+            raise ValueError("run is not <YYYY-MM-DD>-<environment>-<N>")
         if len({(v["repo"], v["tag"]) for v in data["versions"]}) != len(data["versions"]):
             raise ValueError("a version is listed twice")
         if not all(text and text.isprintable() for text in texts):
@@ -161,94 +170,114 @@ def clone(repo, folder):
         raise Refused(f"{repo} cannot be read: {done.stderr.decode(errors='replace').strip()}")
 
 
-def same_code(repo, version, tag):
+def git(folder, *args):
+    return subprocess.run(["git", "-C", folder, *args], capture_output=True)
+
+
+def commit_of(folder, tag):
+    return git(folder, "rev-parse", "--verify", "--quiet", f"refs/tags/{tag}^{{commit}}").stdout.decode().strip()
+
+
+def difference(folder, version, tag):
     base, number = CANDIDATE.fullmatch(version["tag"]).groups()
     final = base.rpartition("v")[2].encode()
     candidate = re.compile(rb"(?<![\d.])" + re.escape(final) + rb"-?rc\.?" + number.encode() + rb"(?!\d)")
-    with tempfile.TemporaryDirectory() as folder:
-        clone(repo, folder)
-
-        def git(*args):
-            return subprocess.run(["git", "-C", folder, *args], capture_output=True)
-
-        def commit(name):
-            return git("rev-parse", "--verify", "--quiet", f"refs/tags/{name}^{{commit}}").stdout.decode().strip()
-
-        old, new = version["commit"], commit(tag)
-        if commit(version["tag"]) != old:
-            raise Refused(f"{version['tag']} is not commit {old}")
-        if not new or git("merge-base", "--is-ancestor", old, new).returncode:
-            raise Refused(f"{tag} does not exist or does not contain {version['tag']}")
-        listed = git("diff", "--raw", "-z", "--no-renames", "--no-abbrev", old, new)
-        listed.check_returncode()
-        fields = listed.stdout.decode(errors="surrogateescape").split("\0")
-        changed = []
-        for change, name in zip(fields[::2], fields[1::2]):
-            mode, new_mode, blob, new_blob, status = change[1:].split()
-            if NOTES.fullmatch(name) and status in "AM":
+    old, new = version["commit"], commit_of(folder, tag)
+    if commit_of(folder, version["tag"]) != old:
+        raise Refused(f"{version['tag']} is not commit {old}, which a staging run names")
+    if git(folder, "merge-base", "--is-ancestor", old, new).returncode:
+        return f"{tag} does not contain {version['tag']}"
+    listed = git(folder, "diff-tree", "-r", "--raw", "-z", "--no-renames", "--no-abbrev", old, new)
+    listed.check_returncode()
+    fields = listed.stdout.decode(errors="surrogateescape").split("\0")
+    changed = []
+    for change, name in zip(fields[::2], fields[1::2]):
+        mode, new_mode, blob, new_blob, status = change[1:].split()
+        if NOTES.fullmatch(name) and status in "AM":
+            continue
+        if status == "M" and mode == new_mode:
+            before, after = git(folder, "cat-file", "blob", blob), git(folder, "cat-file", "blob", new_blob)
+            if not before.returncode and not after.returncode and candidate.sub(final, before.stdout) == after.stdout:
                 continue
-            before, after = git("cat-file", "blob", blob), git("cat-file", "blob", new_blob)
-            bumped = not before.returncode and not after.returncode and candidate.sub(final, before.stdout) == after.stdout
-            if status != "M" or mode != new_mode or not bumped:
-                changed.append(name)
-    if changed:
-        raise Refused(f"{tag} is not the code of {version['tag']}: {', '.join(map(ascii, changed[:10]))} changed")
-    return new
+        changed.append(ascii(name))
+        if len(changed) == 10:
+            break
+    return changed and f"{tag} is not the code of {version['tag']}: {', '.join(changed)} changed"
 
 
-def exempt(repo, tag):
-    return repo in LIBRARIES or bool(CANDIDATE.fullmatch(tag))
-
-
-def built(repo, tag):
-    if exempt(repo, tag):
-        return f"{repo} {tag}: its build is not checked."
-    commit = json.loads(gh("api", f"repos/{repo}/commits/refs/tags/{tag}") or "{}").get("sha")
-    runs = json.loads(gh("api", f"repos/{repo}/actions/workflows/release.yml/runs?head_sha={commit}&status=success") or "{}")
-    spans = [(run["run_started_at"], run["updated_at"]) for run in runs.get("workflow_runs", []) if commit and run["head_sha"] == commit]
-    assets = json.loads(gh("release", "view", tag, "-R", repo, "--json", "assets") or "{}").get("assets", [])
-    made = [(a["name"], a["createdAt"]) for a in assets if not re.fullmatch(r"checksums.*\.txt\.asc", a["name"])]
-    if not made:
-        raise Refused(f"{repo} {tag} has no files")
-    if not any(all(start <= at <= end for _, at in made) for start, end in spans):
-        raise Refused(f"the files of {repo} {tag} do not come from one successful release run of its commit: delete the draft and build it again")
-    return f"The files of {repo} {tag} were built from {commit}."
-
-
-def check(repo, tag):
-    if exempt(repo, tag):
-        return f"{repo} {tag} needs no staging run."
+def runs():
     listing = gh("api", f"{RECORDS}?ref=main", records=True)
     if listing is None:
         raise Refused("the staging runs cannot be read: no access to them, or none is recorded yet")
-    reasons = []
-    for run in sorted((e["name"] for e in json.loads(listing) if e["type"] == "dir"), reverse=True):
-        raw = record(run, "result.json")
+    names = [entry["name"] for entry in json.loads(listing) if entry["type"] == "dir"]
+
+    def newest(name):
+        match = RUN.fullmatch(name)
+        return (match[1], int(match[2])) if match else ("~", 0)
+
+    for name in sorted(names, key=newest, reverse=True):
+        raw = record(name, "result.json")
         if raw is None:
             continue
-        for version in load_run(run, raw):
-            candidate = CANDIDATE.fullmatch(version["tag"])
-            if version["repo"] != repo or not candidate or candidate[1] != tag:
+        try:
+            data = load(raw)
+            if data["run"] != name:
+                raise Refused(f"result.json is of run {data['run']}")
+        except Refused as exc:
+            raise Refused(f"staging run {name}: {exc}") from exc
+        yield name, raw, data["versions"]
+
+
+def check(repo, tag):
+    if repo in LIBRARIES or CANDIDATE.fullmatch(tag):
+        print(f"{repo} {tag} needs no staging run.", file=sys.stderr)
+        return ""
+    reasons = []
+    with tempfile.TemporaryDirectory() as folder:
+        for run, raw, versions in runs():
+            same = []
+            for version in versions:
+                candidate = CANDIDATE.fullmatch(version["tag"])
+                if version["repo"] != repo or not candidate or candidate[1] != tag:
+                    continue
+                if not os.listdir(folder):
+                    clone(repo, folder)
+                    if not commit_of(folder, tag):
+                        raise Refused(f"{repo} has no tag {tag}")
+                reason = difference(folder, version, tag)
+                if reason:
+                    reasons.append(f"{run}: {reason}")
+                else:
+                    same.append(version)
+            if not same:
                 continue
-            if failed(version):
-                raise Refused(f"{repo} {version['tag']} did not pass staging run {run}, the newest that tested it")
-            try:
-                signed = record(run, "statement.txt"), record(run, "statement.txt.asc")
-                if None in signed:
-                    raise Refused("its statement is not signed")
-                verify(raw, *signed)
-                same_code(repo, version, tag)
-                return f"{repo} {tag} is the code of {version['tag']}, accepted in staging run {run}."
-            except Refused as exc:
-                reasons.append(f"{run}: {exc}")
+            for version in same:
+                if failed(version):
+                    raise Refused(f"{repo} {version['tag']} did not pass staging run {run}, the newest that tested this code")
+            signed = record(run, "statement.txt"), record(run, "statement.txt.asc")
+            if None in signed:
+                raise Refused(f"staging run {run}, the newest that tested this code, is not signed")
+            verify(raw, *signed)
+            print(f"{repo} {tag} is the code of {same[0]['tag']}, accepted in staging run {run}.", file=sys.stderr)
+            return commit_of(folder, tag)
     raise Refused(f"{repo} {tag} has no signed staging pass." + "".join(f"\n  {r}" for r in reasons))
 
 
-def load_run(run, raw):
-    try:
-        return load(raw)["versions"]
-    except Refused as exc:
-        raise Refused(f"staging run {run}: {exc}") from exc
+def built(repo, tag, commit, folder):
+    if json.loads(gh("api", f"repos/{repo}/commits/refs/tags/{tag}") or "{}").get("sha") != commit:
+        raise Refused(f"{tag} is no longer commit {commit}")
+    releases = [r for r in json.loads(gh("api", f"repos/{repo}/releases?per_page=100") or "[]") if r["tag_name"] == tag]
+    files = {path.name: "sha256:" + sha256(path) for path in Path(folder).iterdir()}
+    if len(releases) != 1 or not files or files != {a["name"]: a["digest"] for a in releases[0]["assets"]}:
+        raise Refused(f"the files in {folder} are not those of the one release {tag}")
+    assets = releases[0]["assets"]
+    done = json.loads(gh("api", f"repos/{repo}/actions/workflows/release.yml/runs?head_sha={commit}&status=success") or "{}")
+    for run in done.get("workflow_runs", []):
+        jobs = json.loads(gh("api", f"repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100") or "{}").get("jobs", [])
+        end = max((job["completed_at"] or "" for job in jobs), default="")
+        if all(a["uploader"]["login"] == BUILDER and run["created_at"] <= a["created_at"] <= end for a in assets):
+            return f"The files of {repo} {tag} were uploaded during a successful build of {commit}."
+    raise Refused(f"the files of {repo} {tag} do not come from one successful release run of its commit: delete the draft and build it again")
 
 
 def sha256(path):
@@ -292,8 +321,10 @@ def pin_every_time():
 def sign(run_dir, video):
     run = Path(run_dir)
     raw = (run / "result.json").read_bytes()
-    text = statement(raw)
-    watched(load(raw), video)
+    text, data = statement(raw), load(raw)
+    if data["run"] != run.resolve().name:
+        raise Refused(f"result.json is of run {data['run']}, not of {run.resolve().name}")
+    watched(data, video)
     print(f"\n{text}")
     if input('This is what you sign. Type "yes" if all of it is true: ') != "yes":
         raise Refused("nothing was signed")
@@ -307,7 +338,7 @@ def sign(run_dir, video):
 
 
 def main(argv):
-    commands = {("check", 3): check, ("built", 3): built, ("words", 2): words, ("sign", 3): sign}
+    commands = {("check", 3): check, ("built", 5): built, ("words", 2): words, ("sign", 3): sign}
     command = commands.get((argv[0] if argv else "", len(argv)))
     if not command:
         print(__doc__.strip(), file=sys.stderr)
