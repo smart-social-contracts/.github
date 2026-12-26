@@ -1,0 +1,19 @@
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install pytest==8.4.0 coverage==7.9.0
+      - run: python3 -m coverage run --include=scripts/staging_pass.py -m pytest -q tests
+      - run: python3 -m coverage report -m --fail-under=95
