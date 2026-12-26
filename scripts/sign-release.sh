@@ -48,6 +48,7 @@ fetch_assets() {
 }
 
 python3 "$here/staging_pass.py" check "$repo" "$tag"
+python3 "$here/staging_pass.py" built "$repo" "$tag"
 draft=$(gh release view "$tag" -R "$repo" --json isDraft -q .isDraft)
 fetch_assets
 sums=$(python3 "$here/check-release-assets.py" "$work")
