@@ -190,6 +190,13 @@ def test_a_result_copied_into_another_folder_is_refused(github, folder):
     assert f"staging run {folder}: result.json is of run {RUN}" in refusal()
 
 
+def test_two_runs_with_the_same_date_and_number_are_refused(github):
+    github.add(run="2026-12-27-demo-5")
+    github.add(result(github.sha, data="fail: balances read as 0"), run="2026-12-27-staging-5")
+    github.commit(FINAL, "v0.8.0")
+    assert "have the same date and number" in refusal()
+
+
 def test_a_malformed_newer_run_is_refused(github):
     github.add()
     github.runs["2026-12-26-staging-7"] = {"result.json": b"{}"}
@@ -228,11 +235,13 @@ def test_a_final_of_an_older_candidate_is_not_stopped_by_a_newer_one(github):
     assert accepted(github)
 
 
-def test_the_same_code_under_a_new_candidate_name_cannot_hide_a_failure(github):
+@pytest.mark.parametrize("cut_from", ["v0.8.0-rc5", "v0.8.0-rc6"])
+def test_the_same_code_under_a_new_candidate_name_cannot_hide_a_failure(github, cut_from):
     second = github.commit({"version.txt": b"0.8.0-rc6\n"}, "v0.8.0-rc6")
     github.add(run="2026-12-22-staging-2")
     version = result(second, data="fail: balances read as 0")["versions"][0] | {"tag": "v0.8.0-rc6"}
     github.add(result() | {"versions": [version]})
+    github.git("checkout", "-q", cut_from)
     github.commit(FINAL, "v0.8.0")
     assert "v0.8.0-rc6 did not pass" in refusal()
 
@@ -293,12 +302,16 @@ def test_a_tag_on_another_commit_is_refused(github):
     assert "is not commit" in refusal()
 
 
-def test_a_final_without_a_tag_or_without_the_candidate_is_refused(github):
+def test_a_final_without_a_tag_is_refused(github):
     github.add()
     assert "has no tag v0.8.0" in refusal()
+
+
+def test_a_final_with_another_history_is_judged_by_its_files(github):
+    github.add()
     github.git("checkout", "-q", "--orphan", "other")
-    github.commit(FINAL, "v0.8.0")
-    assert "does not contain v0.8.0-rc5" in refusal()
+    github.commit(FINAL | {"package.json": b'{"version": "0.8.0", "dep": "10.8.0-rc5"}'}, "v0.8.0")
+    assert accepted(github)
 
 
 def test_a_branch_named_like_the_tag_does_not_stand_in_for_it(github):
@@ -583,14 +596,14 @@ def test_sign_release_stops_a_final_before_it_downloads_anything(stubs, tmp_path
     assert "release" not in (tmp_path / "calls").read_text().replace("release-workflow", "")
 
 
-@pytest.mark.parametrize("approved, order", [(COMMIT, ["check", "fetch", "assets", f"built {COMMIT}"]), ("", ["check", "fetch", "assets", "sign"])])
+@pytest.mark.parametrize("approved, order", [(COMMIT, ["check", "fetch", "assets", f"built {COMMIT} files"]), ("", ["check", "fetch", "assets", "sign"])])
 def test_sign_release_checks_the_downloaded_files_against_the_approved_commit(stubs, tmp_path, monkeypatch, approved, order):
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     log = tmp_path / "calls"
     stubs("python3", f"""case "$1 $2" in
 *staging_pass.py\\ check) echo check >> {log}; echo "{approved}";;
-*staging_pass.py\\ built) echo "built $5" >> {log}; exit 1;;
-*check-release-assets.py*) echo assets >> {log}; echo checksums.txt;;
+*staging_pass.py\\ built) echo "built $5 $(cat "$6/here")" >> {log}; exit 1;;
+*check-release-assets.py*) echo assets >> {log}; echo files > "$2/here"; echo checksums.txt;;
 esac""")
     stubs("gh", f"""case "$*" in *isDraft*) echo true;; *assets*) echo fetch >> {log};; esac""")
     stubs("gpgconf", "exit 0")

@@ -29,8 +29,9 @@ Candidates (-rcN, rcN, -rc.N) and LIBRARIES need no staging run. A final version
 needs one whose candidate has the same code: only that candidate's version may
 become the final one, and the release notes may change. The newest run that
 tested that code decides: if it failed or is not signed, no older run counts, so
-a retest repeats every check. Finals of realms-extensions and ic-python-token
-cannot pass, because of how those repositories tag their candidates.
+a retest repeats every check. Never move or delete a candidate's tag. Finals of
+realms-extensions and ic-python-token cannot pass, because of how they tag their
+candidates, nor those of ic-passport-proof, whose files are uploaded by hand.
 """
 
 import hashlib
@@ -185,8 +186,6 @@ def difference(folder, version, tag):
     old, new = version["commit"], commit_of(folder, tag)
     if commit_of(folder, version["tag"]) != old:
         raise Refused(f"{version['tag']} is not commit {old}, which a staging run names")
-    if git(folder, "merge-base", "--is-ancestor", old, new).returncode:
-        return f"{tag} does not contain {version['tag']}"
     listed = git(folder, "diff-tree", "-r", "--raw", "-z", "--no-renames", "--no-abbrev", old, new)
     listed.check_returncode()
     fields = listed.stdout.decode(errors="surrogateescape").split("\0")
@@ -215,6 +214,9 @@ def runs():
         match = RUN.fullmatch(name)
         return (match[1], int(match[2])) if match else ("~", 0)
 
+    numbered = [newest(name) for name in names if RUN.fullmatch(name)]
+    if len(set(numbered)) != len(numbered):
+        raise Refused("two staging runs have the same date and number, so the newest cannot be told")
     for name in sorted(names, key=newest, reverse=True):
         raw = record(name, "result.json")
         if raw is None:
