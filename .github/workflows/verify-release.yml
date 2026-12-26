@@ -22,6 +22,15 @@ on:
         required: false
         type: boolean
         default: false
+      staging_pass:
+        description: Refuse a final version without a signed staging pass
+        required: false
+        type: boolean
+        default: false
+    secrets:
+      staging_records_token:
+        description: Read access to the repository that holds the staging runs
+        required: false
 
 jobs:
   verify:
@@ -61,6 +70,14 @@ jobs:
             exit 1
           fi
           echo "$sums is signed by $FPR and matches every asset."
+
+      - name: Check the staging pass
+        if: ${{ inputs.staging_pass }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STAGING_RECORDS_TOKEN: ${{ secrets.staging_records_token }}
+          TAG: ${{ inputs.tag }}
+        run: python3 org/scripts/staging_pass.py check "$GITHUB_REPOSITORY" "$TAG"
 
       - name: Return the release to draft
         if: ${{ failure() && inputs.revert_on_failure }}

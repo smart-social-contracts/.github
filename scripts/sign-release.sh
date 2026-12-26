@@ -8,12 +8,13 @@
 # touch), and uploads it. A draft is then published, which runs the repo's
 # release-verify.yml; an already published release gets that check started by
 # hand. If it stops, run it again: the files it has are not downloaded twice.
+# A final version is refused without a signed staging pass (staging_pass.py).
 set -euo pipefail
 
 FPR=6B7B038DEB77849F1F615E67CA38831314D6AA09
 
 if [ $# -ne 2 ]; then
-  sed -n '2,10p' "$0" >&2
+  sed -n '2,11p' "$0" >&2
   exit 2
 fi
 repo=$1
@@ -46,6 +47,7 @@ fetch_assets() {
   fi
 }
 
+approved=$(python3 "$here/staging_pass.py" check "$repo" "$tag")
 draft=$(gh release view "$tag" -R "$repo" --json isDraft -q .isDraft)
 fetch_assets
 sums=$(python3 "$here/check-release-assets.py" "$work")
@@ -53,6 +55,10 @@ if [ -e "$work/$sums.asc" ]; then
   echo "$repo $tag already has $sums.asc" >&2
   rm -rf -- "$work"
   exit 1
+fi
+
+if [ -n "$approved" ]; then
+  python3 "$here/staging_pass.py" built "$repo" "$tag" "$approved" "$work"
 fi
 
 # gpg's card daemon stays connected to the YubiKey. If a browser or an editor
