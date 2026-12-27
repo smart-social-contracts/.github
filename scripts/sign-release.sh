@@ -8,12 +8,14 @@
 # touch), and uploads it. A draft is then published, which runs the repo's
 # release-verify.yml; an already published release gets that check started by
 # hand. If it stops, run it again: the files it has are not downloaded twice.
+# Every step is printed with its time. A request to GitHub that gets no answer
+# is stopped and sent again, three times in all.
 set -euo pipefail
 
 FPR=6B7B038DEB77849F1F615E67CA38831314D6AA09
 
 if [ $# -ne 2 ]; then
-  sed -n '2,10p' "$0" >&2
+  sed -n '2,12p' "$0" >&2
   exit 2
 fi
 repo=$1
@@ -21,33 +23,53 @@ tag=$2
 here=$(dirname "$(readlink -f "$0")")
 work=${XDG_CACHE_HOME:-$HOME/.cache}/sign-release/$repo/$tag
 
+say() { printf '%s  %s\n' "$(date +%T)" "$*" >&2; }
+
+# github SECONDS WHAT GH_ARGS...: one request, sent again if it fails or takes longer.
+github() {
+  local seconds=$1 what=$2 try status
+  shift 2
+  for try in 1 2 3; do
+    status=0
+    timeout --foreground "$seconds" gh "$@" || status=$?
+    [ $status -ne 0 ] || return 0
+    [ $status -ne 124 ] || say "GitHub did not answer within $seconds s: $what"
+    [ $try -eq 3 ] || { say "Trying again ($((try + 1)) of 3): $what"; sleep 2; }
+  done
+  say "Stopped at: $what. Run the same command again."
+  return 1
+}
+
 # Make $work hold exactly the release's assets. A file left by an earlier run is
 # kept only if it has the sha256 GitHub reports for that asset now.
 fetch_assets() {
-  local assets names path name digest
-  local -a missing=()
-  assets=$(gh release view "$tag" -R "$repo" --json assets -q '.assets[] | "\(.name)\t\(.digest // "")"')
+  local assets names path name digest size n=0 total
+  assets=$(github 30 "the release's list of files" release view "$tag" -R "$repo" --json assets \
+    -q '.assets[] | "\(.name)\t\(.digest // "")\t\(.size / 1024 | ceil) kB"')
   names=$(cut -f1 <<< "$assets")
+  total=$(grep -c . <<< "$names")
   mkdir -p "$work"
   for path in "$work"/*; do
     [ -e "$path" ] || continue
     grep -qxF -- "${path##*/}" <<< "$names" || rm -f -- "$path"
   done
-  while IFS=$'\t' read -r name digest; do
+  say "$total files, kept in $work until the release is signed"
+  while IFS=$'\t' read -r name digest size; do
     [ -n "$name" ] || continue
+    n=$((n + 1))
     if [ -f "$work/$name" ] && [ "sha256:$(sha256sum < "$work/$name" | cut -d' ' -f1)" = "$digest" ]; then
+      say "[$n/$total] $name is here already"
       continue
     fi
-    missing+=(-p "$name")
+    say "[$n/$total] downloading $name ($size)"
+    github 300 "download $name" release download "$tag" -R "$repo" -D "$work" --clobber -p "$name" < /dev/null
   done <<< "$assets"
-  if [ ${#missing[@]} -gt 0 ]; then
-    echo "Downloading $((${#missing[@]} / 2)) file(s) of $repo $tag to $work"
-    gh release download "$tag" -R "$repo" -D "$work" --clobber "${missing[@]}"
-  fi
 }
 
-draft=$(gh release view "$tag" -R "$repo" --json isDraft -q .isDraft)
+say "Reading $repo $tag from GitHub"
+draft=$(github 30 "is $tag a draft?" release view "$tag" -R "$repo" --json isDraft -q .isDraft)
 fetch_assets
+say "Checking every file against the checksum file"
 sums=$(python3 "$here/check-release-assets.py" "$work")
 if [ -e "$work/$sums.asc" ]; then
   echo "$repo $tag already has $sums.asc" >&2
@@ -58,11 +80,11 @@ fi
 # gpg's card daemon stays connected to the YubiKey. If a browser or an editor
 # has used the card's PIV side since, gpg fails with "Card error" until the
 # daemon restarts, so restart it right before signing.
+say "All files match $sums. Signing it with $FPR"
 gpgconf --kill scdaemon
-echo "Signing $repo $tag $sums with $FPR"
-echo "Enter the PIN, then touch the YubiKey as soon as it blinks."
+say "Enter the PIN, then touch the YubiKey as soon as it blinks."
 if ! gpg --local-user "$FPR" --armor --detach-sign --output "$work/$sums.asc" "$work/$sums"; then
-  echo "Not signed, and nothing was uploaded. Run the same command again; the files are kept in $work" >&2
+  say "Not signed, and nothing was uploaded. Run the same command again; the files are kept in $work"
   exit 1
 fi
 signer=$(gpg --batch --status-fd 1 --verify "$work/$sums.asc" "$work/$sums" 2>/dev/null | awk '$2 == "VALIDSIG" { print $NF }')
@@ -71,12 +93,14 @@ if [ "$signer" != "$FPR" ]; then
   exit 1
 fi
 
-gh release upload "$tag" "$work/$sums.asc" -R "$repo"
+say "The signature is valid. Uploading it"
+github 60 "upload $sums.asc" release upload "$tag" "$work/$sums.asc" -R "$repo" --clobber
 if [ "$draft" = "true" ]; then
-  gh release edit "$tag" -R "$repo" --draft=false
-  echo "Published $repo $tag; release-verify.yml runs on the publish event."
+  say "Publishing the release"
+  github 60 "publish $tag" release edit "$tag" -R "$repo" --draft=false > /dev/null
+  say "Done. Published $repo $tag; release-verify.yml runs on the publish event."
 else
-  gh workflow run release-verify.yml -R "$repo" -f tag="$tag"
-  echo "Signed the published $repo $tag; started release-verify.yml."
+  github 60 "start release-verify.yml" workflow run release-verify.yml -R "$repo" -f tag="$tag"
+  say "Done. Signed the published $repo $tag; started release-verify.yml."
 fi
 rm -rf -- "$work"
