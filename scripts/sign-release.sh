@@ -79,15 +79,25 @@ case $draft in true | false) ;; *) say "GitHub did not say whether $tag is a dra
 fetch_assets
 say "Checking every file against the checksum file"
 sums=$(python3 "$here/check-release-assets.py" "$work") || { say "The files do not match. Nothing was signed."; exit 1; }
+unchanged() {
+  local now
+  now=$(list_assets)
+  [ "$now" = "$assets" ] || { say "The release's files changed on GitHub meanwhile. Stopping. Run the same command again."; exit 1; }
+}
 signed_by() { gpg --batch --status-fd 1 --verify "$work/$sums.asc" "$work/$sums" 2>/dev/null | awk '$2 == "VALIDSIG" { print $NF }'; }
 if [ -e "$work/$sums.asc" ]; then
   signer=$(signed_by) || signer=""
-  [ "$signer" = "$FPR" ] || { say "$sums.asc is on the release already and is not a valid signature of $FPR. Stopping."; exit 1; }
+  if [ "$signer" != "$FPR" ]; then
+    say "$sums.asc is on the release already and is not a valid signature of $FPR. Stopping."
+    say "If the draft was built again after it was signed, delete it and run this again: gh release delete-asset $tag $sums.asc -R $repo"
+    exit 1
+  fi
   if [ "$draft" = "false" ]; then
     say "$repo $tag is signed and published already. To check it again: gh workflow run release-verify.yml -R $repo -f tag=$tag"
     rm -rf -- "$work"
     exit 0
   fi
+  unchanged
   say "All files match, and the draft has its signature already"
 else
   # gpg's card daemon stays connected to the YubiKey. If a browser or an editor
@@ -105,10 +115,7 @@ else
     say "The new signature does not verify against $FPR. Nothing was uploaded."
     exit 1
   fi
-  if [ "$(list_assets)" != "$assets" ]; then
-    say "The release's files changed on GitHub meanwhile. Nothing was uploaded. Run the same command again."
-    exit 1
-  fi
+  unchanged
 
   say "The signature is valid. Uploading it"
   github 60 "upload $sums.asc" release upload "$tag" "$work/$sums.asc" -R "$repo" --clobber
