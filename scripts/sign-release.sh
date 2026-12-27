@@ -9,13 +9,14 @@
 # release-verify.yml; an already published release gets that check started by
 # hand. If it stops, run it again: the files it has are not downloaded twice.
 # Every step is printed with its time. A request to GitHub that gets no answer
-# is stopped and sent again, three times in all.
+# is stopped and sent again, three times in all. A draft that has its signature
+# already, from a run that stopped before publishing, is only published.
 set -euo pipefail
 
 FPR=6B7B038DEB77849F1F615E67CA38831314D6AA09
 
 if [ $# -ne 2 ]; then
-  sed -n '2,12p' "$0" >&2
+  sed -n '2,13p' "$0" >&2
   exit 2
 fi
 repo=$1
@@ -36,16 +37,22 @@ github() {
     [ $status -ne 124 ] || say "GitHub did not answer within $seconds s: $what"
     [ $try -eq 3 ] || { say "Trying again ($((try + 1)) of 3): $what"; sleep 2; }
   done
-  say "Stopped at: $what. Run the same command again."
+  say "Stopped at: $what. If gh printed an error above, solve that first. Then run the same command again."
   return 1
+}
+
+# The release's files as GitHub has them now: name, sha256 and size, one per line.
+list_assets() {
+  github 30 "the release's list of files" release view "$tag" -R "$repo" --json assets \
+    -q '.assets[] | "\(.name)\t\(.digest // "")\t\(.size / 1024 | ceil) kB"'
 }
 
 # Make $work hold exactly the release's assets. A file left by an earlier run is
 # kept only if it has the sha256 GitHub reports for that asset now.
 fetch_assets() {
-  local assets names path name digest size n=0 total
-  assets=$(github 30 "the release's list of files" release view "$tag" -R "$repo" --json assets \
-    -q '.assets[] | "\(.name)\t\(.digest // "")\t\(.size / 1024 | ceil) kB"')
+  local names path name digest size n=0 total
+  assets=$(list_assets)
+  [ -n "$assets" ] || { say "$repo $tag has no files"; return 1; }
   names=$(cut -f1 <<< "$assets")
   total=$(grep -c . <<< "$names")
   mkdir -p "$work"
@@ -68,33 +75,44 @@ fetch_assets() {
 
 say "Reading $repo $tag from GitHub"
 draft=$(github 30 "is $tag a draft?" release view "$tag" -R "$repo" --json isDraft -q .isDraft)
+case $draft in true | false) ;; *) say "GitHub did not say whether $tag is a draft. Run the same command again."; exit 1 ;; esac
 fetch_assets
 say "Checking every file against the checksum file"
-sums=$(python3 "$here/check-release-assets.py" "$work")
+sums=$(python3 "$here/check-release-assets.py" "$work") || { say "The files do not match. Nothing was signed."; exit 1; }
+signed_by() { gpg --batch --status-fd 1 --verify "$work/$sums.asc" "$work/$sums" 2>/dev/null | awk '$2 == "VALIDSIG" { print $NF }'; }
 if [ -e "$work/$sums.asc" ]; then
-  echo "$repo $tag already has $sums.asc" >&2
-  rm -rf -- "$work"
-  exit 1
-fi
+  signer=$(signed_by) || signer=""
+  [ "$signer" = "$FPR" ] || { say "$sums.asc is on the release already and is not a valid signature of $FPR. Stopping."; exit 1; }
+  if [ "$draft" = "false" ]; then
+    say "$repo $tag is signed and published already. To check it again: gh workflow run release-verify.yml -R $repo -f tag=$tag"
+    rm -rf -- "$work"
+    exit 0
+  fi
+  say "All files match, and the draft has its signature already"
+else
+  # gpg's card daemon stays connected to the YubiKey. If a browser or an editor
+  # has used the card's PIV side since, gpg fails with "Card error" until the
+  # daemon restarts, so restart it right before signing.
+  say "All files match $sums. Signing it with $FPR"
+  gpgconf --kill scdaemon
+  say "Enter the OpenPGP PIN, then touch the YubiKey as soon as it blinks."
+  if ! gpg --local-user "$FPR" --armor --detach-sign --output "$work/$sums.asc" "$work/$sums"; then
+    say "Not signed, and nothing was uploaded. Run the same command again; the files are kept in $work"
+    exit 1
+  fi
+  signer=$(signed_by) || signer=""
+  if [ "$signer" != "$FPR" ]; then
+    say "The new signature does not verify against $FPR. Nothing was uploaded."
+    exit 1
+  fi
+  if [ "$(list_assets)" != "$assets" ]; then
+    say "The release's files changed on GitHub meanwhile. Nothing was uploaded. Run the same command again."
+    exit 1
+  fi
 
-# gpg's card daemon stays connected to the YubiKey. If a browser or an editor
-# has used the card's PIV side since, gpg fails with "Card error" until the
-# daemon restarts, so restart it right before signing.
-say "All files match $sums. Signing it with $FPR"
-gpgconf --kill scdaemon
-say "Enter the PIN, then touch the YubiKey as soon as it blinks."
-if ! gpg --local-user "$FPR" --armor --detach-sign --output "$work/$sums.asc" "$work/$sums"; then
-  say "Not signed, and nothing was uploaded. Run the same command again; the files are kept in $work"
-  exit 1
+  say "The signature is valid. Uploading it"
+  github 60 "upload $sums.asc" release upload "$tag" "$work/$sums.asc" -R "$repo" --clobber
 fi
-signer=$(gpg --batch --status-fd 1 --verify "$work/$sums.asc" "$work/$sums" 2>/dev/null | awk '$2 == "VALIDSIG" { print $NF }')
-if [ "$signer" != "$FPR" ]; then
-  echo "the new signature does not verify against $FPR" >&2
-  exit 1
-fi
-
-say "The signature is valid. Uploading it"
-github 60 "upload $sums.asc" release upload "$tag" "$work/$sums.asc" -R "$repo" --clobber
 if [ "$draft" = "true" ]; then
   say "Publishing the release"
   github 60 "publish $tag" release edit "$tag" -R "$repo" --draft=false > /dev/null
