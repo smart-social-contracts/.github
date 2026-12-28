@@ -13,12 +13,7 @@ repositories, grouped by the release they are planned for. Those under *No Miles
 
 **PGP Fingerprint:** `6B7B 038D EB77 849F 1F61  5E67 CA38 8313 14D6 AA09`
 
-To send an encrypted message, import our public key and encrypt with GPG:
-
-```bash
-curl -sL https://raw.githubusercontent.com/smart-social-contracts/.github/main/pgp-key.asc | gpg --import
-gpg --encrypt --sign --armor -r contact@smartsocialcontracts.org message.txt
-```
+This key signs our releases: see [Verifying a release](#verifying-a-release).
 
 ## Security
 
@@ -28,11 +23,12 @@ own `SECURITY.md` adds only what is specific to it (security model, scope).
 ### Reporting a vulnerability
 
 **Do not open a public GitHub issue for a security vulnerability.** Report it
-privately, in either of these ways:
+privately on GitHub: the repository's **Security** tab → **Report a
+vulnerability**.
 
-- GitHub: the repository's **Security** tab → **Report a vulnerability**
-  (private vulnerability reporting).
-- Encrypted email to contact@smartsocialcontracts.org, with the PGP key above.
+No GitHub account, or no such button on the repository? Email
+contact@smartsocialcontracts.org without the details, and we will arrange a
+private channel.
 
 Please include the repository and version (release tag or commit), what an
 attacker needs (anonymous caller, signed-in user, a given permission, a
