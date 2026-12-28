@@ -2,6 +2,11 @@
 
 Decentralized free software for social cooperation.
 
+## Roadmap
+
+[**Releases board**](https://github.com/orgs/smart-social-contracts/projects/2): the open issues of our public
+repositories, grouped by the release they are planned for. Those under *No Milestone* are not planned yet.
+
 ## Contact
 
 **Email:** contact@smartsocialcontracts.org
