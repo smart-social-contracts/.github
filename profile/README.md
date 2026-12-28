@@ -13,7 +13,7 @@ repositories, grouped by the release they are planned for. Those under *No Miles
 
 **PGP Fingerprint:** `6B7B 038D EB77 849F 1F61  5E67 CA38 8313 14D6 AA09`
 
-This key signs our releases: see [Verifying a release](#verifying-a-release).
+This key signs our releases: see *Verifying a release* below.
 
 ## Security
 
@@ -26,11 +26,12 @@ own `SECURITY.md` adds only what is specific to it (security model, scope).
 privately on GitHub: the repository's **Security** tab → **Report a
 vulnerability**.
 
-No GitHub account, or no such button on the repository? Email
+No GitHub account, no such button, or not sure which repository? Email
 contact@smartsocialcontracts.org without the details, and we will arrange a
 private channel.
 
-Please include the repository and version (release tag or commit), what an
+In the private report, not in a first email, please include the repository and
+version (release tag or commit), what an
 attacker needs (anonymous caller, signed-in user, a given permission, a
 canister controller), and steps to reproduce, on a local replica rather than a
 live deployment. Only the latest release of each project gets security fixes.
