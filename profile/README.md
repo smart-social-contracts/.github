@@ -13,7 +13,8 @@ repositories, grouped by the release they are planned for. Those under *No Miles
 
 **PGP Fingerprint:** `6B7B 038D EB77 849F 1F61  5E67 CA38 8313 14D6 AA09`
 
-This key signs our releases: see *Verifying a release* below.
+Use this key to send us an encrypted message and to verify our releases: see
+*Send us a message* and *Verifying a release* below.
 
 ## Security
 
@@ -23,18 +24,29 @@ own `SECURITY.md` adds only what is specific to it (security model, scope).
 ### Reporting a vulnerability
 
 **Do not open a public GitHub issue for a security vulnerability.** Report it
-privately on GitHub: the repository's **Security** tab → **Report a
-vulnerability**.
+privately, in either of these ways:
 
-No GitHub account, no such button, or not sure which repository? Email
-contact@smartsocialcontracts.org without the details, and we will arrange a
-private channel.
+- GitHub: the repository's **Security** tab → **Report a vulnerability**.
+- Email to contact@smartsocialcontracts.org. Encrypt the message: see *Send us a
+  message* below.
 
-In the private report, not in a first email, please include the repository and
-version (release tag or commit), what an
+Please include the repository and version (release tag or commit), what an
 attacker needs (anonymous caller, signed-in user, a given permission, a
 canister controller), and steps to reproduce, on a local replica rather than a
 live deployment. Only the latest release of each project gets security fixes.
+
+### Send us a message
+
+To send us an encrypted message, import our public key and encrypt with GPG:
+
+```bash
+curl -sL https://raw.githubusercontent.com/smart-social-contracts/.github/main/pgp-key.asc | gpg --import
+gpg --encrypt --sign --armor -r contact@smartsocialcontracts.org message.txt
+```
+
+No PGP key of your own? Leave out `--sign`. If `gpg` asks whether to use our key,
+check that the primary key fingerprint is the one above and answer `y`. Then
+email us `message.txt.asc`.
 
 ### Verifying a release
 
