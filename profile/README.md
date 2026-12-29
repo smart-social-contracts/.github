@@ -46,7 +46,7 @@ gpg --encrypt --sign --armor -r contact@smartsocialcontracts.org message.txt
 
 No PGP key of your own? Leave out `--sign`. If `gpg` asks whether to use our key,
 check that the primary key fingerprint is the one above and answer `y`. Then
-email us `message.txt.asc`.
+email us `message.txt.asc`, with no details in the subject: it is not encrypted.
 
 ### Verifying a release
 
