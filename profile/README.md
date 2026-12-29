@@ -14,7 +14,8 @@ repositories, grouped by the release they are planned for. Those under *No Miles
 **PGP Fingerprint:** `6B7B 038D EB77 849F 1F61  5E67 CA38 8313 14D6 AA09`
 
 Use this key to send us an encrypted message and to verify our releases: see
-*Send us a message* and *Verifying a release* below.
+[Send us a message](#user-content-send-us-a-message) and
+[Verifying a release](#user-content-verifying-a-release).
 
 ## Security
 
@@ -27,8 +28,8 @@ own `SECURITY.md` adds only what is specific to it (security model, scope).
 privately, in either of these ways:
 
 - GitHub: the repository's **Security** tab → **Report a vulnerability**.
-- Email to contact@smartsocialcontracts.org. Encrypt the message: see *Send us a
-  message* below.
+- Email to contact@smartsocialcontracts.org. Encrypt the message: see
+  [Send us a message](#user-content-send-us-a-message).
 
 Please include the repository and version (release tag or commit), what an
 attacker needs (anonymous caller, signed-in user, a given permission, a
