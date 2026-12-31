@@ -55,6 +55,10 @@ jobs:
           export GNUPGHOME=$(mktemp -d)
           gpg --batch --quiet --import org/pgp-key.asc
           gpg --batch --status-fd 3 --verify "release/$sums.asc" "release/$sums" 3>status
+          if grep -E '^\[GNUPG:\] (EXPSIG|EXPKEYSIG|REVKEYSIG|BADSIG|ERRSIG) ' status || ! grep -q '^\[GNUPG:\] GOODSIG ' status; then
+            echo "::error::$sums.asc is not a good signature by a key in force"
+            exit 1
+          fi
           signer=$(awk '$2 == "VALIDSIG" { print $NF }' status)
           if [ "$signer" != "$FPR" ]; then
             echo "::error::$sums.asc is not a valid signature by $FPR (got '${signer:-none}')"
