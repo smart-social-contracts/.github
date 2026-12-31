@@ -5,7 +5,8 @@
 # (`<checksum file>.asc`) by `fingerprint`, and every attached asset must match
 # it. A failed check turns the release back into a draft when
 # `revert_on_failure` is set; releases that are already immutable cannot be
-# reverted, so the failed run is the record.
+# reverted, so the failed run is the record. The key and the checker come from
+# the commit of this workflow that the caller names.
 name: Verify release signature
 
 on:
@@ -30,10 +31,10 @@ jobs:
       contents: write
     steps:
       - name: Checkout the release key and checker
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: smart-social-contracts/.github
-          ref: main
+          ref: ${{ job.workflow_sha || 'unknown' }}
           path: org
 
       - name: Download the release
@@ -55,6 +56,10 @@ jobs:
           export GNUPGHOME=$(mktemp -d)
           gpg --batch --quiet --import org/pgp-key.asc
           gpg --batch --status-fd 3 --verify "release/$sums.asc" "release/$sums" 3>status
+          if grep -E '^\[GNUPG:\] (EXPSIG|EXPKEYSIG|REVKEYSIG|BADSIG|ERRSIG) ' status || ! grep -q '^\[GNUPG:\] GOODSIG ' status; then
+            echo "::error::$sums.asc is not a good signature by a key in force"
+            exit 1
+          fi
           signer=$(awk '$2 == "VALIDSIG" { print $NF }' status)
           if [ "$signer" != "$FPR" ]; then
             echo "::error::$sums.asc is not a valid signature by $FPR (got '${signer:-none}')"
