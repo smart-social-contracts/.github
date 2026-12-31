@@ -84,6 +84,10 @@ class Sources(unittest.TestCase):
         for action in re.findall(r"uses: (\S+)", WORKFLOW):
             self.assertRegex(action, r"@[0-9a-f]{40}$")
 
+    def test_the_key_and_the_checker_come_from_the_workflow_s_own_commit(self):
+        checkout = re.search(r"repository: smart-social-contracts/\.github\n +ref: (.*)\n +path: org\n", WORKFLOW)
+        self.assertEqual(checkout[1], "${{ job.workflow_sha || 'unknown' }}")
+
 
 if __name__ == "__main__":
     unittest.main()

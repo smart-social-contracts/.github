@@ -5,7 +5,8 @@
 # (`<checksum file>.asc`) by `fingerprint`, and every attached asset must match
 # it. A failed check turns the release back into a draft when
 # `revert_on_failure` is set; releases that are already immutable cannot be
-# reverted, so the failed run is the record.
+# reverted, so the failed run is the record. The key and the checker come from
+# the commit of this workflow that the caller names.
 name: Verify release signature
 
 on:
@@ -33,7 +34,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: smart-social-contracts/.github
-          ref: main
+          ref: ${{ job.workflow_sha || 'unknown' }}
           path: org
 
       - name: Download the release
