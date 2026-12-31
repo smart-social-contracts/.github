@@ -79,5 +79,11 @@ class CheckSignature(unittest.TestCase):
         self.assertIn("REVKEYSIG", done.stdout)
 
 
+class Sources(unittest.TestCase):
+    def test_actions_are_pinned_by_commit(self):
+        for action in re.findall(r"uses: (\S+)", WORKFLOW):
+            self.assertRegex(action, r"@[0-9a-f]{40}$")
+
+
 if __name__ == "__main__":
     unittest.main()
